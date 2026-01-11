@@ -1,0 +1,139 @@
+import os
+import pandas as pd
+from aiogram import Bot, Dispatcher, types
+from aiogram.types import ReplyKeyboardMarkup, KeyboardButton
+from aiogram.utils import executor
+
+TOKEN = "8217057579:AAET-m5gjJzXGnAiMYRsNST17zoRi4pm8qk"
+
+PRICE_PER_KG = 30       # сомони
+CUBE_PRICE_USD = 279    # $
+DATA_FOLDER = "data"
+
+os.makedirs(DATA_FOLDER, exist_ok=True)
+
+bot = Bot(token=TOKEN)
+dp = Dispatcher(bot)
+
+# ---------- КНОПКИ ----------
+kb = ReplyKeyboardMarkup(resize_keyboard=True)
+kb.add(
+    KeyboardButton("🔍 Поиск трек-кода"),
+    KeyboardButton("📦 Тарифы")
+)
+kb.add(
+    KeyboardButton("📍 Наш адрес"),
+    KeyboardButton("📞 Связаться")
+)
+
+# ---------- START ----------
+@dp.message_handler(commands=["start"])
+async def start(msg: types.Message):
+    await msg.answer(
+        "📦 *KANGO CARGO*\n\n"
+        "Надёжная доставка из Китая 🇨🇳\n"
+        "Быстро • Удобно • Доступно\n\n"
+        "Введите трек-код или выберите кнопку 👇",
+        parse_mode="Markdown",
+        reply_markup=kb
+    )
+
+# ---------- АДРЕС ----------
+@dp.message_handler(lambda m: m.text == "📍 Наш адрес")
+async def address(msg: types.Message):
+    await msg.answer(
+        "📍 *Наш адрес:*\n"
+        "г. Канибадам\n"
+        "ул. Фабрики 45А\n"
+        "Ориентир: Олимиён",
+        parse_mode="Markdown"
+    )
+
+# ---------- ТАРИФЫ ----------
+@dp.message_handler(lambda m: m.text == "📦 Тарифы")
+async def prices(msg: types.Message):
+    await msg.answer(
+        "📦 *Тарифы KANGO CARGO*\n\n"
+        f"⚖️ 1 кг — *{PRICE_PER_KG} сомони*\n"
+        f"📦 Кубический груз — *{CUBE_PRICE_USD} $*",
+        parse_mode="Markdown"
+    )
+
+# ---------- СВЯЗЬ ----------
+@dp.message_handler(lambda m: m.text == "📞 Связаться")
+async def contact(msg: types.Message):
+    await msg.answer(
+        "📞 *Связаться с нами:*\n"
+        "☎️ 988558118\n"
+        "☎️ 979008118",
+        parse_mode="Markdown"
+    )
+
+# ---------- ЗАГРУЗКА EXCEL ----------
+@dp.message_handler(content_types=types.ContentType.DOCUMENT)
+async def upload_excel(msg: types.Message):
+    doc = msg.document
+
+    if not doc.file_name.lower().endswith(".xlsx"):
+        await msg.answer("❌ Отправьте файл Excel (.xlsx) через 📎 → ФАЙЛ")
+        return
+
+    file = await bot.get_file(doc.file_id)
+
+    os.makedirs("data", exist_ok=True)
+    path = os.path.join("data", doc.file_name)
+
+    await bot.download_file(file.file_path, path)
+
+    await msg.answer("✅ Excel файл ПРИНЯТ и сохранён")
+
+    file = await bot.get_file(msg.document.file_id)
+    path = os.path.join(DATA_FOLDER, msg.document.file_name)
+    await bot.download_file(file.file_path, path)
+    await msg.answer("✅ Excel файл успешно добавлен")
+
+# ---------- ПОИСК + ЧЕК ----------
+@dp.message_handler()
+async def search(msg: types.Message):
+    track = msg.text.strip()
+
+    for file in os.listdir(DATA_FOLDER):
+        df = pd.read_excel(os.path.join(DATA_FOLDER, file))
+
+        if "track" not in df.columns:
+            continue
+
+        result = df[df["track"].astype(str) == track]
+        if result.empty:
+            continue
+
+        row = result.iloc[0]
+        cargo_type = str(row.get("type", "")).lower()
+        weight = float(row.get("weight", 0)) if str(row.get("weight","")).replace('.','',1).isdigit() else 0
+
+        if cargo_type == "куб":
+            price = f"{CUBE_PRICE_USD} $"
+            cargo_type_text = "Куб"
+        else:
+            price = f"{int(weight * PRICE_PER_KG)} сомони"
+            cargo_type_text = "Обычный"
+
+        receipt = (
+            "🧾 *ЧЕК KANGO CARGO*\n\n"
+            f"🔹 Трек: {row.get('track','-')}\n"
+            f"👤 Клиент: {row.get('name','-')}\n"
+            f"⚖️ Вес: {weight} кг\n"
+            f"📦 Тип: {cargo_type_text}\n"
+            f"💰 Цена: {price}\n"
+            f"📍 Статус: {row.get('status','-')}\n\n"
+            "📍 Канибадам, ул. Фабрики 45А\n"
+            "☎️ 988558118 | 979008118"
+        )
+
+        await msg.answer(receipt, parse_mode="Markdown")
+        return
+
+    await msg.answer("❌ Трек-код не найден")
+
+# ---------- RUN ----------
+executor.start_polling(dp)
